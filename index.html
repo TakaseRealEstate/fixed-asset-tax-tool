@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>固定資産税精算額算出ツール</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #e8ebee;
+      font-family: "Yu Gothic", "Meiryo", sans-serif;
+      color: #1c2532;
+    }
+    .container {
+      margin: 1.5em auto;
+      max-width: 720px;
+      background: #f8fafb;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+      padding: 2em;
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.4em;
+      color: #1c2532;
+    }
+    .input-group {
+      margin-bottom: 1.2em;
+    }
+    .input-group label {
+      display: block;
+      margin-bottom: 0.3em;
+      font-weight: bold;
+      font-size: 0.95em;
+    }
+    input[type="number"], input[type="date"] {
+      padding: 0.5em 0.6em;
+      border-radius: 4px;
+      border: 1px solid #bbb;
+      font-size: 1em;
+      background: #fff;
+    }
+    input[type="number"] { width: 180px; }
+    input[type="date"] { width: 200px; }
+    .hint {
+      font-size: 0.85em;
+      color: #666;
+      margin-top: 0.2em;
+    }
+    .result {
+      margin-top: 1.5em;
+      padding: 1.2em;
+      background: #fff;
+      border: 1px solid #bed0e2;
+      border-radius: 6px;
+    }
+    .result h2 {
+      margin-top: 0;
+      font-size: 1.1em;
+      color: #2c5282;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 0.4em;
+    }
+    .result-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 0.4em 0;
+      border-bottom: 1px dashed #e2e8f0;
+    }
+    .result-row:last-child { border-bottom: none; }
+    .result-row strong { color: #1c2532; }
+    .amount { font-size: 1.2em; font-weight: bold; color: #2c5282; }
+    .period-info {
+      background: #f0f7ff;
+      padding: 0.8em 1em;
+      border-radius: 4px;
+      margin: 0.8em 0;
+      font-size: 0.9em;
+    }
+    .period-info p { margin: 0.3em 0; }
+    .error {
+      color: #c53030;
+      background: #fff5f5;
+      padding: 0.8em;
+      border-radius: 4px;
+      margin-top: 1em;
+    }
+    .calc-btn {
+      padding: 0.6em 1.5em;
+      font-size: 1em;
+      background: #2c5282;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      margin-top: 0.5em;
+    }
+    .calc-btn:hover { background: #2a4365; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>固定資産税精算額算出ツール</h1>
+    <p class="hint">該当年の4月1日～翌3月31日を1年間とし、決済日を境に日割りで精算額を算出します（四捨五入）。</p>
+
+    <div class="input-group">
+      <label for="annualTax">年間固定資産税（円）</label>
+      <input type="number" id="annualTax" min="0" step="1" placeholder="例: 120000">
+    </div>
+
+    <div class="input-group">
+      <label for="targetYear">清算対象年度</label>
+      <input type="number" id="targetYear" min="2000" max="2100" placeholder="例: 2024" value="">
+      <span class="hint">例: 2024 → 2024年4月1日～2025年3月31日</span>
+    </div>
+
+    <div class="input-group">
+      <label for="settlementDate">決済日</label>
+      <input type="date" id="settlementDate">
+      <span class="hint">決済日の前日までが売主負担、当日以降が買主負担</span>
+    </div>
+
+    <button class="calc-btn" id="calcBtn">精算額を計算</button>
+
+    <div id="resultArea"></div>
+  </div>
+
+  <script>
+    (function() {
+      const annualTaxEl = document.getElementById('annualTax');
+      const targetYearEl = document.getElementById('targetYear');
+      const settlementDateEl = document.getElementById('settlementDate');
+      const calcBtn = document.getElementById('calcBtn');
+      const resultArea = document.getElementById('resultArea');
+
+      // 清算対象年度・決済日のデフォルト
+      const now = new Date();
+      targetYearEl.value = (now.getMonth() >= 3) ? now.getFullYear() : now.getFullYear() - 1;
+      settlementDateEl.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+
+      function isLeapYear(y) {
+        return (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0);
+      }
+
+      function daysInYear(startYear) {
+        // 4/1(startYear) ～ 3/31(startYear+1)
+        const febDays = isLeapYear(startYear + 1) ? 29 : 28;
+        return 30 + 31 + 30 + 31 + 31 + 30 + 31 + 30 + 31 + 31 + febDays + 31;
+      }
+
+      function dateDiffDays(d1, d2) {
+        const a = new Date(d1.getFullYear(), d1.getMonth(), d1.getDate());
+        const b = new Date(d2.getFullYear(), d2.getMonth(), d2.getDate());
+        return Math.round((b - a) / (1000 * 60 * 60 * 24));
+      }
+
+      function formatDate(d) {
+        const y = d.getFullYear();
+        const m = d.getMonth() + 1;
+        const day = d.getDate();
+        return y + '年' + m + '月' + day + '日';
+      }
+
+      function calc() {
+        const annualTax = parseInt(annualTaxEl.value, 10);
+        const targetYear = parseInt(targetYearEl.value, 10);
+        const settlementStr = settlementDateEl.value;
+
+        resultArea.innerHTML = '';
+
+        if (isNaN(annualTax) || annualTax < 0) {
+          resultArea.innerHTML = '<div class="error">年間固定資産税を正しく入力してください。</div>';
+          return;
+        }
+        if (isNaN(targetYear) || targetYear < 2000 || targetYear > 2100) {
+          resultArea.innerHTML = '<div class="error">清算対象年度を正しく入力してください（2000～2100）。</div>';
+          return;
+        }
+        if (!settlementStr) {
+          resultArea.innerHTML = '<div class="error">決済日を入力してください。</div>';
+          return;
+        }
+
+        const periodStart = new Date(targetYear, 3, 1);   // 4月1日
+        const periodEnd = new Date(targetYear + 1, 2, 31); // 3月31日
+        const [sy, sm, sd] = settlementStr.split('-').map(Number);
+        const settlement = new Date(sy, sm - 1, sd);
+
+        if (settlement < periodStart || settlement > periodEnd) {
+          resultArea.innerHTML = '<div class="error">決済日は清算対象年度の期間内（' +
+            formatDate(periodStart) + '～' + formatDate(periodEnd) + '）で入力してください。</div>';
+          return;
+        }
+
+        const totalDays = daysInYear(targetYear);
+        const sellerEnd = new Date(settlement);
+        sellerEnd.setDate(sellerEnd.getDate() - 1);
+
+        let sellerDays, buyerDays;
+        if (sellerEnd < periodStart) {
+          sellerDays = 0;
+          buyerDays = totalDays;
+        } else {
+          sellerDays = dateDiffDays(periodStart, sellerEnd) + 1;
+          buyerDays = totalDays - sellerDays;
+        }
+
+        const sellerAmount = Math.round((annualTax * sellerDays) / totalDays);
+        const buyerAmount = Math.round((annualTax * buyerDays) / totalDays);
+
+        const sellerStartDate = formatDate(periodStart);
+        const sellerEndDate = sellerDays > 0 ? formatDate(sellerEnd) : '－';
+        const buyerStartDate = buyerDays > 0 ? formatDate(settlement) : '－';
+        const buyerEndDate = formatDate(periodEnd);
+
+        const leapNote = isLeapYear(targetYear + 1)
+          ? '（翌年' + (targetYear + 1) + '年は閏年のため2月は29日）'
+          : '';
+
+        let html = '<div class="result">';
+        html += '<h2>精算結果</h2>';
+        html += '<div class="period-info">';
+        html += '<p><strong>対象期間</strong> ' + sellerStartDate + ' ～ ' + buyerEndDate + '</p>';
+        html += '<p><strong>年間日数</strong> ' + totalDays + '日' + leapNote + '</p>';
+        html += '</div>';
+
+        html += '<div class="result-row">';
+        html += '<span><strong>売主負担</strong></span>';
+        html += '<span>' + sellerStartDate + ' ～ ' + sellerEndDate + '（' + sellerDays + '日分）</span>';
+        html += '</div>';
+        html += '<div class="result-row">';
+        html += '<span>売主精算額</span>';
+        html += '<span class="amount">' + sellerAmount.toLocaleString() + ' 円</span>';
+        html += '</div>';
+
+        html += '<div class="result-row">';
+        html += '<span><strong>買主負担</strong></span>';
+        html += '<span>' + buyerStartDate + ' ～ ' + buyerEndDate + '（' + buyerDays + '日分）</span>';
+        html += '</div>';
+        html += '<div class="result-row">';
+        html += '<span>買主精算額</span>';
+        html += '<span class="amount">' + buyerAmount.toLocaleString() + ' 円</span>';
+        html += '</div>';
+
+        html += '<div class="period-info" style="margin-top:1em;">';
+        html += '<p><strong>精算の方向</strong></p>';
+        if (buyerAmount > 0) {
+          html += '<p>買主が売主に <strong>' + buyerAmount.toLocaleString() + ' 円</strong> を精算金として支払う</p>';
+          html += '<p class="hint">（売主が年度分を一括納付している場合の一般的な精算）</p>';
+        } else {
+          html += '<p>精算金の支払いなし</p>';
+        }
+        html += '</div>';
+        html += '</div>';
+
+        resultArea.innerHTML = html;
+      }
+
+      calcBtn.addEventListener('click', calc);
+    })();
+  </script>
+</body>
+</html>
